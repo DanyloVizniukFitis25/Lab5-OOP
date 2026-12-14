@@ -1,0 +1,329 @@
+= Лабораторна робота 5
+:toc: left
+:toc-title: Зміст
+:sectnums:
+:source-highlighter: highlightjs
+:icons: font
+
+== Тема
+
+Обробка винятків. Узагальнення (Generics). Тип Optional.
+
+== Мета роботи
+
+Отримати практичні навички створення та обробки власних виняткових ситуацій, використання узагальнених типів з обмеженнями та типу `Optional`.
+
+== Предметна область
+
+Консольний інтернет-магазин із ЛР3-4. Усі зміни внесено безпосередньо в код застосунку: переписано пошук, кошик, оформлення замовлення, збереження даних, а в меню додано два демонстраційні пункти.
+
+== Структура проєкту
+
+[source]
+----
+lab5
+├── README.adoc
+├── .gitignore
+└── src
+    └── shop
+        ├── Main.java
+        ├── ConsoleUI.java
+        ├── ShopException.java                    (checked, базовий)
+        ├── EntityNotFoundException.java          (checked)
+        ├── InsufficientStockException.java       (checked)
+        ├── InvalidStatusTransitionException.java (checked)
+        ├── StorageException.java                 (checked)
+        ├── InvalidInputException.java            (unchecked)
+        ├── Identifiable.java                     (інтерфейс для generic-обмеження)
+        ├── Repository.java                       (generic-клас)
+        ├── GenericUtils.java                     (wildcard-методи)
+        ├── Parsers.java
+        ├── AppLogger.java
+        ├── Product.java, Electronics.java, Clothing.java, Book.java
+        ├── ProductFactory.java, ProductStatus.java, OrderStatus.java
+        ├── SearchCriteria.java, CategoryReport.java, SalesSummary.java
+        ├── ReportService.java
+        ├── Catalog.java, Cart.java, CartItem.java
+        ├── Invoice.java, InvoiceLine.java
+        └── ShopData.java, DataStorage.java
+----
+
+== Власна ієрархія винятків
+
+[source]
+----
+Exception
+├── ShopException                          (checked, базовий)
+│   ├── EntityNotFoundException            (checked)
+│   ├── InsufficientStockException         (checked)
+│   ├── InvalidStatusTransitionException   (checked)
+│   └── StorageException                   (checked)
+└── RuntimeException
+    └── IllegalArgumentException
+        └── InvalidInputException          (unchecked)
+----
+
+[cols="3,2,5", options="header"]
+|===
+| Виняток | Вид | Коли виникає та які дані містить
+
+| `ShopException`
+| checked
+| Базовий виняток предметної області. Дозволяє перехопити всі доменні помилки одним `catch`.
+
+| `EntityNotFoundException`
+| checked
+| Сутність не знайдено в репозиторії. Поля: `entityName` (товар / рахунок) та `entityId`.
+
+| `InsufficientStockException`
+| checked
+| Недостатньо товару на складі або товар недоступний. Поля: `productId`, `productName`, `requested`, `available`.
+
+| `InvalidStatusTransitionException`
+| checked
+| Недопустимий перехід між статусами замовлення (наприклад, «Новий» - «Доставлено»). Поля: `from`, `to`.
+
+| `StorageException`
+| checked
+| Помилка читання або запису файлів (серіалізація, рахунки). Поле: `path`; причина зберігається як `cause`.
+
+| `InvalidInputException`
+| unchecked
+| Некоректні дані користувача: порожня назва, від'ємна ціна, текст замість числа. Поля: `field`, `value`.
+|===
+
+Checked-винятки використано для ситуацій, які програма може передбачити й відновитись після них (товару немає, файл недоступний). Unchecked-виняток описує помилки у вхідних даних, тому він наслідує `IllegalArgumentException`.
+
+NOTE: Checked- та unchecked-виняток не можуть мати спільного предка нижче за `Exception`, тому ієрархія має дві гілки. Unchecked-гілка розширює стандартний `IllegalArgumentException`, завдяки чому валідація з ЛР3-4 продовжує працювати без змін.
+
+== Обробка винятків у коді
+
+[cols="1,3,5", options="header"]
+|===
+| № | Місце в коді | Як оброблено
+
+| 1
+| Введення чисел користувачем (`ConsoleUI.readInt`, `readDouble`, `Parsers`)
+| `NumberFormatException` перетворюється на `InvalidInputException` з іменем поля. Користувач бачить підказку й повторює введення.
+
+| 2
+| Завантаження даних (`DataStorage.load`, `Main`)
+| `try-with-resources` для `ObjectInputStream`. `IOException`, `ClassNotFoundException` і `ClassCastException` загортаються в `StorageException`. Якщо файл пошкоджено, помилка логується, програма створює новий магазин із початковими товарами.
+
+| 3
+| Збереження даних і запис рахунків (`DataStorage.save`, `writeInvoice`)
+| `try-with-resources` для `ObjectOutputStream`. `IOException` - `StorageException`. Інтерфейс повідомляє користувача, помилка потрапляє в журнал.
+
+| 4
+| Оформлення замовлення (`ConsoleUI.checkout`)
+| `InsufficientStockException` під час зменшення залишків: уже зняті залишки відновлюються (відкат), користувач отримує повідомлення. `InvalidInputException` для порожнього імені покупця.
+
+| 5
+| Кошик (`Cart.add`, `ConsoleUI.addToCart`)
+| Один `multi-catch` для `EntityNotFoundException`, `InsufficientStockException`, `InvalidInputException`.
+
+| 6
+| Редагування товару (`ConsoleUI.editProduct`)
+| `EntityNotFoundException` для неіснуючого ID, `InvalidInputException` для некоректних значень.
+
+| 7
+| Зміна статусу замовлення (`Invoice.changeStatus`)
+| `InvalidStatusTransitionException`, перевірка переходів виконується в `OrderStatus`.
+
+| 8
+| Головний цикл і завершення (`ConsoleUI.run`)
+| Блок `finally` гарантує збереження даних навіть після непередбаченої помилки. Зовнішній `catch (RuntimeException)` логує помилку, і програма продовжує роботу.
+
+| 9
+| Демонстрація винятків і тимчасові файли (`demo`, `demoCorruptedFile`)
+| `finally` після кожного сценарію; видалення тимчасового файлу у `finally` із власним логуванням.
+|===
+
+Жоден `catch` не лишається порожнім: помилка або показується користувачу, або логується. Для логування використано `AppLogger`, який дописує записи у файл `errors.log` (`try-with-resources` для `BufferedWriter`; якщо запис неможливий, повідомлення йде в `System.err`).
+
+== Узагальнений клас Repository
+
+[source,java]
+----
+public class Repository<T extends Identifiable<ID>, ID> implements Serializable
+----
+
+* `Identifiable<ID>` - інтерфейс з методом `ID getId()`. Він задає обмеження узагальнення (`bounded type parameter`).
+* `Product` реалізує `Identifiable<Integer>`, `Invoice` реалізує `Identifiable<Integer>` (ідентифікатор - номер рахунку).
+* Методи: `save`, `findById` (повертає `Optional`), `getById` (кидає `EntityNotFoundException`), `deleteById` (повертає `Optional`), `findFirst`, `findAll`, `findAll(Predicate)`, `count`, `isEmpty`.
+* Репозиторій застосовано для двох різних сутностей: `Repository<Product, Integer>` у `Catalog` та `Repository<Invoice, Integer>` у `ShopData`. Обидва серіалізуються разом з даними магазину.
+
+== Optional замість null
+
+[cols="3,2,5", options="header"]
+|===
+| Метод | Було | Стало та обробка на стороні виклику
+
+| `Catalog.find(int)` / `Repository.findById(ID)`
+| `null`
+| `Optional<Product>`; у `restock` - `ifPresentOrElse` (товар відновлюється або пишеться запис у журнал), у демонстрації - `map(...).orElse("не знайдено")`.
+
+| `Repository.deleteById(ID)` / `Catalog.remove(int)`
+| `boolean`
+| `Optional<Product>`; у `deleteProduct` - `ifPresentOrElse`, що виводить назву видаленого товару або повідомлення про відсутність.
+
+| `Cart.findItem(int)`
+| `null` усередині `add`
+| `Optional<CartItem>`; `map(CartItem::getQuantity).orElse(0)` та `ifPresentOrElse` для додавання або збільшення позиції.
+
+| `Repository.getById(ID)`
+| `null`
+| `orElseThrow(() -> new EntityNotFoundException(...))`.
+
+| `Catalog.findFirst(Predicate)` / `Repository.findFirst(Predicate)`
+| цикл із `null`
+| `Optional<Product>`; у демонстрації копіювання - `isEmpty()` та `get()`.
+
+| `DataStorage.load(Path)`
+| `null` при відсутності файлу
+| `Optional<ShopData>`; у `Main` - `orElseGet(Main::createSeededData)`.
+
+| `GenericUtils.mostExpensive(...)`
+| -
+| `Optional<T>`; у звіті інвентаризації - `ifPresent`.
+
+| `ShopData.getInvoices().findById(...)` у `showInvoices`
+| пошук у списку з `null`
+| `ifPresentOrElse` для перегляду рахунку або повідомлення «не знайдено».
+|===
+
+== Wildcard
+
+Клас `GenericUtils` містить узагальнені методи для колекцій різнотипних елементів ієрархії `Product`.
+
+[source,java]
+----
+static double totalStockValue(Collection<? extends Product> products)
+
+static <T extends Product> Optional<T> mostExpensive(Collection<? extends T> products)
+
+static <T> int copyMatching(Collection<? extends T> source,
+                            Collection<? super T> target,
+                            Predicate<? super T> filter)
+
+static <T extends Product> void sortByPrice(List<T> list)
+----
+
+* `? extends` (виробник): один і той самий метод приймає `List<Electronics>`, `List<Clothing>` і `List<Book>`.
+* `? super` (споживач): метод `copyMatching` копіює елементи з `List<Book>` у `List<Object>` та з `List<Electronics>` і `List<Clothing>` у `List<Product>`.
+* У `ConsoleUI` товари розбиваються на типізовані списки за допомогою `instanceof` з pattern matching.
+
+== Нові пункти меню
+
+[source]
+----
+10. Демонстрація власних винятків
+11. Демонстрація узагальнень, Optional і wildcard
+----
+
+== Демонстрація роботи
+
+.Обробка помилок користувача в меню
+[source]
+----
+Ціна: Введіть число
+Ціна: Кількість на складі: Розмір: Помилка: Розмір не може бути порожнім
+
+ID товару для зміни: Помилка: Товар з ідентифікатором 9999 не знайдено
+
+Нова назва: Нова ціна: Помилка: Поле "ціна" має бути числом, отримано: "abc"
+
+ID товару: Кількість: Помилка: Недостатньо товару "Смартфон X10" (ID 1): потрібно 1000, доступно 15
+ID товару: Кількість: Помилка: Товар з ідентифікатором 77 не знайдено
+ID товару: Кількість: Помилка: Кількість має бути більшою за нуль
+
+Ім'я покупця: Помилка: Ім'я покупця обов'язкове
+Номер рахунку для перегляду (0 - назад): Рахунок №999 не знайдено
+----
+
+.Меню 10: сценарії кожного власного винятку
+[source]
+----
+>>> 1. EntityNotFoundException: товар з неіснуючим ID
+Перехоплено EntityNotFoundException: Товар з ідентифікатором 9999 не знайдено
+  Деталі: сутність = Товар, id = 9999
+(finally) сценарій завершено
+
+>>> 3. InsufficientStockException: замовлення 100000 шт. товару
+Перехоплено InsufficientStockException: Недостатньо товару "Смартфон X10" (ID 1): потрібно 100000, доступно 13
+  Деталі: товар ID 1, потрібно 100000, доступно 13
+(finally) сценарій завершено
+
+>>> 4. InvalidInputException: від'ємна ціна
+Перехоплено InvalidInputException: Ціна не може бути від'ємною
+  Деталі: поле = ціна, значення = -10.0
+(finally) сценарій завершено
+
+>>> 6. InvalidStatusTransitionException: зі статусу "Новий" одразу в "Доставлено"
+Перехоплено InvalidStatusTransitionException: Неможливий перехід зі статусу "Новий" у "Доставлено"
+  Деталі: з NEW у DELIVERED
+(finally) сценарій завершено
+
+>>> 8. StorageException: читання пошкодженого файлу даних
+Перехоплено StorageException: Не вдалося прочитати дані: /tmp/shop-demo3778678609980273707.ser (invalid stream header: D186D0B5)
+  Деталі: файл = /tmp/shop-demo3778678609980273707.ser
+(finally) видалення тимчасового файлу
+----
+
+.Меню 11: Repository, Optional і wildcard
+[source]
+----
+Repository<Product, Integer>: 8 шт.
+Repository<Invoice, Integer>: 1 шт.
+findById(1) -> Смартфон X10
+findById(9999) -> не знайдено
+Рахунок №999 відсутній, ifPresentOrElse виконав альтернативну гілку
+
+Вартість залишків електроніки: 462472.00
+Вартість залишків одягу:       95250.00
+Вартість залишків книг:        20150.00
+Найдорожча електроніка: Ноутбук ProBook
+Найдорожчий одяг: Куртка зимова (розмір XL)
+Найдорожчий товар серед порожнього списку: немає
+
+У List<Product> скопійовано: електроніка 2, одяг 2
+У List<Object> скопійовано книг: 1
+  Book: Тіні забутих предків
+----
+
+.Відновлення після пошкодженого файлу даних при запуску
+[source]
+----
+Помилка: Не вдалося прочитати дані: shop_data.ser (invalid stream header: 67617262)
+Створюється новий магазин із початковими товарами
+----
+
+.Журнал помилок `errors.log`
+[source]
+----
+2026-11-30T12:04:58.533877190 ERROR EntityNotFoundException | EntityNotFoundException: Товар з ідентифікатором 9999 не знайдено
+2026-11-30T12:04:58.578845092 ERROR InsufficientStockException | InsufficientStockException: Недостатньо товару "Смартфон X10" (ID 1): потрібно 1000, доступно 15
+----
+
+== Запуск
+
+Потрібна Java 17 або новіша.
+
+[source,bash]
+----
+cd lab5
+mkdir out
+javac -encoding UTF-8 -d out src/shop/*.java
+java -cp out shop.Main
+----
+
+NOTE: Структура серіалізованих класів змінилась. Файл `shop_data.ser` від ЛР3-4 слід видалити, а якщо його залишити, програма виведе повідомлення про помилку й створить нові дані.
+
+[NOTE]
+====
+Якщо в Windows кирилиця відображається некоректно, виконайте у консолі `chcp 65001` перед запуском програми.
+====
+
+== Висновки
+
+У застосунок додано власну ієрархію винятків (п'ять checked і один unchecked клас) із змістовними повідомленнями та полями з деталями помилки. Помилки введення, роботи з файлами, колекціями й станами замовлення обробляються за допомогою `try-catch-finally`, `try-with-resources` і журналу `errors.log`, порожніх `catch` немає. Узагальнений `Repository<T extends Identifiable<ID>, ID>` використано для товарів і рахунків, повернення `null` замінено на `Optional`, а wildcard-методи (`? extends`, `? super`) обробляють колекції різних нащадків `Product`.
